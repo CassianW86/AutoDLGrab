@@ -2,22 +2,6 @@
 
 [简体中文](README.md) · English
 
-## Additional features
-
-The data disk filter and success alert sound were contributed by [KATare955](https://github.com/KATare955).
-
-### 1. Minimum expandable data disk filter
-A new "Min expandable data disk (GB)" field filters candidate hosts by remaining expandable data disk capacity.
-Files: `market.py`, `app.py`, `static/index.html`, `static/panel.js`, `extension/translations.json`, `tests/test_grab.py`
-
-### 2. Success alert sound
-An alert sound plays from the backend when an instance is created (macOS prefers `asset/success.aiff` and falls back to the Glass chime; Windows uses the system beep). No need to keep the dashboard tab open.
-Files: `engine.py`, `app.py`, `asset/success.aiff`
-
-### 3. Compatibility fixes
-- Playwright anti-automation flags for the dedicated browser, fixing repeated slider CAPTCHA failures on the AutoDL login page
-- `Cache-Control: no-cache` for dashboard static assets, preventing stale pages after updates
-
 AutoDL Grab is a local web app that waits for GPUs in the standard AutoDL marketplace. Choose the models you can use, an image, a GPU count per host, and an optional hourly budget. The app checks availability at your interval and stops after creating one pay-as-you-go instance.
 
 For example, select RTX 4090 and RTX 5090 and request two GPUs. Either model can match if one host has two free cards of that model, supports the selected image, and meets your price limit. Hosts are checked in marketplace order. The order in which you select the models does not assign a preference.
@@ -76,6 +60,22 @@ Clone orders use the same unique-name reconciliation, restart recovery and dupli
 - Before submitting, the app saves a unique `grab-…` instance name in SQLite. If a response is lost or the service restarts during submission, it checks the instance list for that name. While the order is under review, it does not submit another order.
 - Use **再次核对** to check again. Choose **手动核对** only after verifying in AutoDL that no instance was created. Stopping the task does not shut down or release a rented instance.
 - The browser profile and task database live in `.local/`, which Git ignores. The server binds to loopback. AutoDL's web marketplace interfaces can change independently of this project.
+
+## Additional features
+
+The data disk filter and success alert sound were contributed by [KATare955](https://github.com/KATare955).
+
+### 1. Minimum expandable data disk filter
+A new "Min expandable data disk (GB)" field filters candidate hosts by remaining expandable data disk capacity.
+Files: `market.py`, `app.py`, `static/index.html`, `static/panel.js`, `extension/translations.json`, `tests/test_grab.py`
+
+### 2. Success alert sound
+An alert sound plays from the backend when an instance is created (macOS prefers `asset/success.aiff` and falls back to the Glass chime; Windows uses the system beep). No need to keep the dashboard tab open.
+Files: `engine.py`, `app.py`, `asset/success.aiff`
+
+### 3. Compatibility fixes
+- Playwright anti-automation flags for the dedicated browser, fixing repeated slider CAPTCHA failures on the AutoDL login page
+- `Cache-Control: no-cache` for dashboard static assets, preventing stale pages after updates
 
 ## Development and tests
 
