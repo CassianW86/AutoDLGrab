@@ -14,7 +14,10 @@
 <label class="check"><input id="copyDisk" type="checkbox" checked><span data-i18n>同时复制数据盘</span></label>
 <small><span data-i18n>系统盘自动复制，限定同地区抢卡。数据盘按源盘容量自动扩容，扩容费用计入预算。</span></small>
 </div>
-<fieldset id="gpu"><legend><span data-i18n>候选显卡型号（可多选）</span></legend><div id="models"><span data-i18n>登录后读取型号</span></div></fieldset>
+<fieldset id="regionField" class="choices"><legend><span data-i18n>地区（可多选）</span></legend>
+<label class="check"><input id="allRegions" type="checkbox" checked disabled><span data-i18n>全选地区</span></label>
+<div id="regions" class="choice-list" hidden></div></fieldset>
+<fieldset id="gpu" class="choices"><legend><span data-i18n>候选显卡型号（可多选）</span></legend><div id="models" class="choice-list" aria-live="polite"><span data-i18n>登录后读取型号</span></div></fieldset>
 <label id="imageField"><span data-i18n>镜像</span><select required id="image"><option value="" data-i18n>请先选择显卡</option></select></label>
 <div class="pair"><label><span data-i18n>同机显卡数量</span><input type="number" id="count" min="1" step="1" value="1" required></label>
 <label><span data-i18n>重试间隔（秒）</span><input type="number" id="interval" min="1" max="2147483647" step="1" value="30" required></label></div>

@@ -14,12 +14,14 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                 await bridge.call(endpoint, {}, "1")
         self.assertTrue(bridge.jobs.empty())
 
-    async def test_clone_metadata_queries_forward_get_parameters(self):
+    async def test_metadata_queries_forward_body_and_parameters(self):
         bridge = BrowserBridge()
         for endpoint, body, params in (("common", None, None), ("instance", {}, None),
+                                       ("machine/region/gpu_type", {"region_sign_list": ["region-A"]}, None),
                                        ("instance/snapshot", None, {"instance_uuid": "source-id"})):
             task = asyncio.create_task(bridge.call(endpoint, body, "1", params))
             job = await bridge.jobs.get()
+            self.assertEqual(job["body"], body)
             self.assertEqual(job["params"], params)
             self.assertEqual(job["account"], "1")
             bridge.pending[job["id"]].set_result({"data": {}})

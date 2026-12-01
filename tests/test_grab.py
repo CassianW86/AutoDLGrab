@@ -167,6 +167,11 @@ class EngineTest(unittest.IsolatedAsyncioTestCase):
 
     def test_selection_validation_and_legacy_input(self):
         self.assertEqual(Settings(**CONFIG).gpu, ["RTX 4090"])
+        self.assertIsNone(Settings(**CONFIG).regions)
+        self.assertEqual(Settings(**{**CONFIG, "regions": [" a ", "a", "b"]}).regions, ["a", "b"])
+        for invalid in ([], [" "]):
+            with self.assertRaises(ValidationError):
+                Settings(**{**CONFIG, "regions": invalid})
         self.assertEqual(Settings(**{**CONFIG, "gpu": ["RTX 4090", "RTX 4090"]}).gpu, ["RTX 4090"])
         self.assertEqual(Settings(**{**CONFIG, "disk": "100"}).disk, 100.0)
         for invalid in ([], [""], " "):

@@ -5,6 +5,7 @@ const labels = {idle:"等待开始", checking:"正在检查", waiting:"等待重
 let lastFeedback;
 let state, account, lastTask, optionsRevision = 0, pending = false;
 let sources = [], sourcesAccount;
+let regionOptions = [], marketModels = [], selectedRegions = null, selectedGpus = [], selectedImage = "";
 const sourceStatuses = {shutdown:"已关机", shutdown_by_starting_error:"开机异常",
   shutdown_by_running_error:"意外宕机", re_init_failed:"重置失败", create_failed:"创建失败",
   running:"运行中", starting:"开机中", shutting_down:"关机中", shutdown_cloning:"克隆锁定中"};
@@ -49,6 +50,7 @@ function updateMode() {
   const clone = el("mode").value === "clone";
   const locked = pending || Boolean(state && !["idle","success","stopped"].includes(state.phase));
   el("cloneFields").hidden = !clone;
+  el("regionField").hidden = clone;
   el("imageField").hidden = clone;
   el("image").required = !clone;
   el("source").required = clone;
@@ -78,71 +80,152 @@ function showSources(value=el("source").value) {
 async function loadSources(expectedAccount=account) {
   const revision = ++optionsRevision;
   const result = await api("instances");
-  if (revision !== optionsRevision || el("mode").value !== "clone") return;
+  if (revision !== optionsRevision || el("mode").value !== "clone") return false;
   if (result.account !== expectedAccount) throw Error(t("账号发生变化，请重新读取选项。"));
   const previous = sourcesAccount === result.account ? el("source").value : "";
   sources = result.sources;
   sourcesAccount = result.account;
   showSources(previous);
+  return true;
+}
+function checkbox(value, labelText, checked) {
+  const label = document.createElement("label");
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.value = value;
+  check.checked = checked;
+  label.append(check, document.createTextNode(labelText));
+  return label;
+}
+function showRegions() {
+  const known = new Set(regionOptions.flatMap(region => region.signs));
+  const saved = (selectedRegions || []).filter(sign => !known.has(sign));
+  const regions = [...regionOptions, ...saved.map(sign => ({name:sign, signs:[sign]}))];
+  el("regions").replaceChildren(...regions.map(({name, signs}) =>
+    checkbox(JSON.stringify(signs), name, selectedRegions === null || signs.some(sign => selectedRegions.includes(sign)))));
+  el("regions").hidden = !regions.length;
+  el("allRegions").disabled = !regions.length;
+  updateAllRegions([...el("regions").querySelectorAll("input")]);
+}
+function updateAllRegions(checks) {
+  const all = el("allRegions");
+  all.checked = checks.every(check => check.checked);
+  all.indeterminate = !all.checked && checks.some(check => check.checked);
+}
+function regionChanged(event) {
+  const checks = [...el("regions").querySelectorAll("input")];
+  if (event.target === el("allRegions")) {
+    for (const check of checks) check.checked = event.target.checked;
+  }
+  updateAllRegions(checks);
+  selectedRegions = el("allRegions").checked ? null : checks.filter(check => check.checked)
+    .flatMap(check => JSON.parse(check.value));
+  refreshModels().catch(error => feedback(t(error.message), true));
+}
+function modelHint(message) {
+  const hint = document.createElement("span");
+  hint.dataset.i18n = message;
+  hint.textContent = t(message);
+  el("models").replaceChildren(hint);
 }
 function selectedModels() {
   return [...el("models").querySelectorAll("input:checked")].map(input => input.value);
 }
-function showModels(names, selected=[]) {
-  el("models").replaceChildren(...names.map(name => {
-    const label = document.createElement("label");
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.value = name;
-    check.checked = selected.includes(name);
-    label.append(check, document.createTextNode(name));
-    return label;
-  }));
+function showModels(names, selected=selectedGpus) {
+  selectedGpus = names.filter(name => selected.includes(name));
+  if (!names.length) return modelHint("所选地区没有可选显卡型号。");
+  el("models").replaceChildren(...names.map(name => checkbox(name, name, selectedGpus.includes(name))));
+}
+async function refreshModels() {
+  const revision = ++optionsRevision;
+  if (!account) return modelHint("登录后读取型号");
+  const clone = el("mode").value === "clone";
+  const signs = clone ? sources.find(source => source.uuid === el("source").value)?.region_signs : selectedRegions;
+  if (clone && !signs?.length) return modelHint("请选择源实例");
+  if (signs?.length === 0) {
+    select("image", [], t("请先选择显卡"));
+    return modelHint("请至少选择一个地区。");
+  }
+  let names = marketModels;
+  if (signs) {
+    modelHint("正在读取显卡型号");
+    const query = new URLSearchParams(signs.map(sign => ["region", sign]));
+    try {
+      const result = await api("options?" + query);
+      if (revision !== optionsRevision) return;
+      if (result.account !== account) throw Error(t("账号发生变化，请重新读取选项。"));
+      names = result.gpus;
+    } catch (error) {
+      if (revision !== optionsRevision) return;
+      modelHint("显卡型号读取失败");
+      throw error;
+    }
+  }
+  showModels(names);
+  await images();
 }
 async function images() {
   if (el("mode").value === "clone") return;
   const revision = ++optionsRevision;
   const gpus = selectedModels();
-  const previous = el("image").value;
   select("image", [], t("正在读取镜像"));
   if (!gpus.length) return select("image", [], t("请先选择显卡"));
   const query = new URLSearchParams(gpus.map(name => ["gpu",name]));
   const result = await api("options?" + query);
   if (revision !== optionsRevision) return;
   if (result.account !== account) throw Error(t("账号发生变化，请重新读取选项。"));
-  select("image", result.images, t("请选择镜像"), result.images.some(i => i.id === previous) ? previous : "");
+  if (!result.images.some(image => image.id === selectedImage)) selectedImage = "";
+  select("image", result.images, t("请选择镜像"), selectedImage);
 }
-el("gpu").onchange = () => images().catch(e => feedback(t(e.message),true));
-el("source").onchange = sourceDetails;
+el("gpu").onchange = () => {
+  selectedGpus = selectedModels();
+  images().catch(error => feedback(t(error.message), true));
+};
+el("image").onchange = () => { selectedImage = el("image").value; };
+el("regionField").onchange = regionChanged;
+el("source").onchange = () => {
+  sourceDetails();
+  refreshModels().catch(error => feedback(t(error.message), true));
+};
 el("mode").onchange = async () => {
   ++optionsRevision;
   updateMode();
   try {
-    if (el("mode").value === "clone" && account) await loadSources();
-    if (el("mode").value === "create") await images();
+    if (el("mode").value === "clone" && account) {
+      modelHint("请选择源实例");
+      if (!await loadSources()) return;
+    }
+    await refreshModels();
   } catch (error) { feedback(t(error.message), true); }
 };
 action("login", async () => { await api("login", {}); feedback(t("在专用窗口登录后，点击「读取选项」。")); });
 action("load", async () => {
+  ++optionsRevision;
   const result = await api("options");
   if (account !== result.account) {
     sources = [];
     sourcesAccount = undefined;
+    selectedRegions = null;
+    selectedGpus = [];
+    selectedImage = "";
     showSources("");
   }
   account = result.account;
-  ++optionsRevision;
-  showModels(result.gpus);
-  select("image", [], t("请先选择显卡"));
-  if (el("mode").value === "clone") await loadSources();
-  feedback(t("已读取当前账号的显卡型号。"));
+  marketModels = result.gpus;
+  regionOptions = result.regions;
+  showRegions();
+  if (el("mode").value === "clone" && !await loadSources()) return;
+  await refreshModels();
+  feedback(t("已读取当前账号的租用选项。"));
 });
 function config() {
+  const mode = el("mode").value;
+  if (mode === "create" && selectedRegions?.length === 0) throw Error(t("请至少选择一个地区。"));
   const gpu = selectedModels();
   if (!gpu.length) throw Error(t("请至少选择一种候选显卡。"));
   if (!el("form").reportValidity()) throw Error(t("请填写完整配置。"));
-  const mode = el("mode").value;
-  return {account,gpu,mode,image:mode === "create" ? el("image").value : null,
+  return {account,gpu,mode,regions:mode === "create" ? selectedRegions : null,
+    image:mode === "create" ? el("image").value : null,
     source_instance_uuid:mode === "clone" ? el("source").value : null,
     copy_data_disk:el("copyDisk").checked,count:el("count").valueAsNumber,
     interval:el("interval").valueAsNumber,limit:el("limit").value === "" ? null : el("limit").valueAsNumber,
@@ -153,7 +236,7 @@ action("preview", async () => {
   if (!match) return feedback(t("当前没有符合条件的主机。"));
   feedback(el("mode").value === "clone"
     ? t("匹配到 {gpu}，主机 {machine}，地区 {region}，扩容 {expand_gb} GB，整机报价 ¥{price}/小时（含磁盘日费 ¥{disk_daily_price}/日的折算）。", match)
-    : t("匹配到 {gpu}，主机 {machine}，整机报价 ¥{price}/小时。", match));
+    : t("匹配到 {gpu}，主机 {machine}，地区 {region}，整机报价 ¥{price}/小时。", match));
 });
 action("start", async () => { await api("start", config()); feedback(t("任务已启动。")); });
 el("form").onsubmit = event => {event.preventDefault(); if (!el("start").disabled) el("start").click();};
@@ -168,32 +251,52 @@ action("resolve", async () => {
   const name = prompt(t("请在「我的实例」核实没有创建本次实例，再输入完整订单标记结束任务。"));
   if (name) await api("resolve", {name});
 });
+async function restoreOptions(expectedAccount) {
+  const revision = ++optionsRevision;
+  const result = await api("options");
+  if (revision !== optionsRevision) return;
+  if (result.account !== expectedAccount) throw Error(t("账号发生变化，请重新读取选项。"));
+  marketModels = result.gpus;
+  regionOptions = result.regions;
+  showRegions();
+  if (el("mode").value === "clone") await loadSources(expectedAccount);
+}
 function render(data) {
   const live = !["idle","success","stopped"].includes(data.phase);
   if (live && lastTask !== data.name) {
     const cfg = data.settings;
+    const needsOptions = account !== cfg.account || !marketModels.length;
+    if (account !== cfg.account) {
+      marketModels = [];
+      regionOptions = [];
+      sources = [];
+      sourcesAccount = undefined;
+    }
+    account = cfg.account;
     const selected = Array.isArray(cfg.gpu) ? cfg.gpu : [cfg.gpu];
-    const available = [...el("models").querySelectorAll("input")].map(input => input.value);
+    const available = needsOptions ? [] : [...el("models").querySelectorAll("input")].map(input => input.value);
     showModels([...new Set([...available, ...selected])], selected);
     el("mode").value = cfg.mode || "create";
     el("copyDisk").checked = cfg.copy_data_disk ?? true;
+    selectedRegions = cfg.mode === "clone" ? selectedRegions : cfg.regions ?? null;
+    showRegions();
     ++optionsRevision;
     if (el("mode").value === "clone") {
       sourcesAccount = cfg.account;
       showSources(cfg.source_instance_uuid);
-      loadSources(cfg.account).catch(error => feedback(t(error.message), true));
-    } else if (el("image").value !== cfg.image) {
-      select("image", [{id:cfg.image,label:cfg.image}], "", cfg.image);
+    } else {
+      selectedImage = cfg.image;
+      if (el("image").value !== cfg.image) select("image", [{id:cfg.image,label:cfg.image}], "", cfg.image);
     }
+    if (needsOptions) restoreOptions(cfg.account).catch(error => feedback(t(error.message), true));
     updateMode();
-    account = cfg.account;
     el("interval").value = cfg.interval;
     el("count").value = cfg.count;
     el("limit").value = cfg.limit ?? "";
     el("disk").value = cfg.disk ?? "";
   }
   lastTask = data.name;
-  for (const id of ["mode","source","copyDisk","gpu","image","count","limit","disk","load","preview","start"]) el(id).disabled = live || pending;
+  for (const id of ["mode","source","copyDisk","regionField","gpu","image","count","limit","disk","load","preview","start"]) el(id).disabled = live || pending;
   if (data.browser_mode === "readonly" || data.browser_mode === "offline") {
     el("start").disabled = true;
     el("connection").textContent = data.browser_mode === "readonly" ? t("浏览器扩展已连接 · 只读") : t("浏览器扩展已断开");

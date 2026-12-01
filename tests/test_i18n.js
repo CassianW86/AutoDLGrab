@@ -31,12 +31,13 @@ test("language switches preserve messages, dynamic values and preference", async
   assert.equal(c.t("已创建 RTX 4090 实例，抢卡结束。"), "Created a RTX 4090 instance. Task complete.");
   assert.equal(c.t("订单待核对：尚未找到同名实例；可稍后再次核对。"),
     "Order needs verification: No instance with this name was found yet. Verify again later.");
-  const quote = c.t("匹配到 {gpu}，主机 {machine}，整机报价 ¥{price}/小时。", {gpu:"RTX 5090",machine:"123",price:"5.50"});
-  assert.equal(quote,"Matched RTX 5090, host 123, total price ¥5.50/hour.");
+  const quote = c.t("匹配到 {gpu}，主机 {machine}，地区 {region}，整机报价 ¥{price}/小时。",
+    {gpu:"RTX 5090",machine:"123",region:"Example region",price:"5.50"});
+  assert.equal(quote,"Matched RTX 5090, host 123, region Example region, total price ¥5.50/hour.");
   assert.equal(c.t("AutoDL remote message"),"AutoDL remote message");
   c.i18n.setLanguage("zh-CN");
   assert.equal(c.t(english),original);
-  assert.equal(c.t(quote),"匹配到 RTX 5090，主机 123，整机报价 ¥5.50/小时。");
+  assert.equal(c.t(quote),"匹配到 RTX 5090，主机 123，地区 Example region，整机报价 ¥5.50/小时。");
   assert.equal(storage.get("autodlgrab.language"),"zh-CN");
   c.i18n.setLanguage("invalid");
   assert.equal(c.i18n.language,"zh-CN");

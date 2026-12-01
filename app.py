@@ -97,6 +97,7 @@ class Settings(Interval):
             return list(dict.fromkeys(item.strip() for item in value))
         return value
     mode: Literal["create", "clone"] = "create"
+    regions: list[str] | None = Field(default=None, min_length=1)
     image: str | None = Field(default=None, pattern="^(base|private):.+$")
     source_instance_uuid: str | None = Field(default=None, min_length=1)
     copy_data_disk: bool = Field(default=True, strict=True)
@@ -104,6 +105,15 @@ class Settings(Interval):
     limit: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     disk: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     account: str = Field(min_length=1)
+
+    @field_validator("regions")
+    @classmethod
+    def selected_regions(cls, value):
+        if value is None:
+            return None
+        if not all(region.strip() for region in value):
+            raise ValueError("地区不能为空。")
+        return list(dict.fromkeys(region.strip() for region in value))
 
     @model_validator(mode="after")
     def creation_source(self):
@@ -168,15 +178,23 @@ async def alert():
 
 
 @app.get("/api/options")
-async def options(gpu: list[str] | None = Query(default=None)):
-    account, models = await app.state.market.models()
+async def options(gpu: list[str] | None = Query(default=None), region: list[str] | None = Query(default=None)):
+    market = app.state.market
+    account, models = await market.models()
+    if region:
+        regional_models = await market.region_models(region, account)
+        models = {name: model for name, model in models.items() if name in regional_models}
     images = []
     if gpu:
         if any(name not in models for name in gpu):
             raise Pause("当前市场没有所选显卡型号。")
-        catalogs = await app.state.market.image_catalogs(gpu, models, account)
+        catalogs = await market.image_catalogs(gpu, models, account)
         images = list({key: image for catalog in catalogs.values() for key, image in catalog.items()}.values())
-    return {"account": account, "gpus": list(models), "images": images}
+    regions = []
+    if not gpu and not region:
+        regions = [{"name": row["region_name"], "signs": row["region_sign"]}
+                   for row in await market.region_groups(account)]
+    return {"account": account, "gpus": list(models), "images": images, "regions": regions}
 
 
 @app.post("/api/preview")

@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.async_api import async_playwright
 
@@ -10,8 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 IDLE = {"phase": "idle", "attempts": 0, "message": "等待开始", "due": None,
         "instance": None, "settings": None, "browser_mode": "dedicated"}
 SOURCE = {"uuid": "source-id", "name": "training", "region": "region-A", "region_name": "Example region",
+          "region_signs": ["region-A", "region-B"],
           "status": "shutdown", "reason": "", "data_disk_bytes": 150 * 1024 ** 3,
           "expand_data_disk_bytes": 100 * 1024 ** 3}
+REGIONS = [{"name": "Example region", "signs": ["region-A", "region-B"]},
+           {"name": "Other region", "signs": ["region-C"]}]
 
 
 class PanelTest(unittest.IsolatedAsyncioTestCase):
@@ -42,12 +46,17 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         if path == "/api/task":
             data = self.state
         elif path.startswith("/api/options"):
-            data = {"account": "test-user", "gpus": ["RTX 4090", "RTX 5090"],
+            signs = parse_qs(urlsplit(path).query).get("region", [])
+            gpus = [name for sign, name in [("region-B", "RTX 4090"), ("region-C", "RTX 5090")]
+                    if not signs or sign in signs]
+            data = {"account": "test-user", "gpus": gpus, "regions": REGIONS,
                     "images": [{"id": "base:img", "label": "Test image"}]}
         elif path == "/api/instances":
             data = {"account": "test-user", "sources": [SOURCE,
                     {**SOURCE, "uuid": "running-id", "status": "running",
-                     "reason": "源实例需要处于可克隆的关机状态。"}]}
+                     "reason": "源实例需要处于可克隆的关机状态。"},
+                    {**SOURCE, "uuid": "other-id", "region": "region-C", "region_name": "Other region",
+                     "region_signs": ["region-C"]}]}
         elif path == "/api/preview":
             data = {"match": {"gpu": "RTX 4090", "machine": "target", "price": "4.4",
                               "region": "Example region", "expand_gb": 50, "disk_daily_price": "4.8"}}
@@ -148,3 +157,56 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
         await self.page.click("#preview")
         await self.page.wait_for_function("!pending")
         self.assertNotIn("/api/preview", self.posts)
+
+    async def test_create_regions_default_to_all_and_filter_gpu_and_submission(self):
+        await self.open()
+        await self.page.click("#load")
+        await self.page.wait_for_function("!pending")
+        self.assertTrue(await self.page.is_checked("#allRegions"))
+        self.assertEqual(await self.page.locator("#regions input:checked").count(), 2)
+        self.assertEqual(await self.page.locator("#models input").count(), 2)
+        await self.page.check('#models input[value="RTX 5090"]')
+        await self.page.get_by_label("Other region", exact=True).uncheck()
+        await self.page.wait_for_selector('#models input[value="RTX 4090"]')
+        self.assertEqual(await self.page.locator("#models input").count(), 1)
+        self.assertEqual(await self.page.locator("#models input:checked").count(), 0)
+        await self.page.check('#models input[value="RTX 4090"]')
+        await self.page.select_option("#image", "base:img")
+        await self.page.click("#preview")
+        await self.page.wait_for_function("!pending")
+        self.assertEqual(self.posts["/api/preview"]["regions"], ["region-A", "region-B"])
+        await self.page.get_by_label("Example region", exact=True).uncheck()
+        self.assertEqual(await self.page.locator("#models input").count(), 0)
+        await self.page.click("#start")
+        await self.page.wait_for_function("!pending")
+        self.assertNotIn("/api/start", self.posts)
+        await self.page.check("#allRegions")
+        self.assertEqual(await self.page.locator("#regions input:checked").count(), 2)
+        self.assertEqual(await self.page.locator("#models input").count(), 2)
+        self.assertFalse(self.errors)
+
+    async def test_clone_models_follow_the_selected_source_region(self):
+        await self.open()
+        await self.choose_clone()
+        self.assertFalse(await self.page.is_visible("#regionField"))
+        self.assertEqual(await self.page.locator("#models input").count(), 1)
+        await self.page.select_option("#source", "other-id")
+        await self.page.wait_for_selector('#models input[value="RTX 5090"]')
+        self.assertEqual(await self.page.locator("#models input").count(), 1)
+        self.assertEqual(await self.page.locator("#models input:checked").count(), 0)
+        await self.page.select_option("#source", "")
+        self.assertEqual(await self.page.locator("#models input").count(), 0)
+        self.assertFalse(self.errors)
+
+    async def test_active_create_restores_saved_regions(self):
+        self.state = {**IDLE, "phase": "paused", "name": "grab-regional", "settings": {
+            "mode": "create", "regions": ["region-C"], "image": "base:img", "gpu": ["RTX 5090"],
+            "account": "test-user", "count": 1, "interval": 30, "limit": None, "disk": None}}
+        await self.open()
+        region = self.page.get_by_label("Other region", exact=True)
+        await region.wait_for()
+        self.assertTrue(await region.is_checked())
+        self.assertTrue(await region.is_disabled())
+        self.assertFalse(await self.page.get_by_label("Example region", exact=True).is_checked())
+        self.assertTrue(await self.page.is_checked('#models input[value="RTX 5090"]'))
+        self.assertFalse(self.errors)

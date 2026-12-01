@@ -180,7 +180,7 @@ class Market:
                 return
             page += 1
 
-    async def clone_regions(self, account):
+    async def region_groups(self, account):
         rows = (await self.call("common", account=account))["data"]["region_list"]
         groups = {}
         for row in rows:
@@ -197,12 +197,13 @@ class Market:
 
     async def clone_sources(self):
         account, _ = await self.models()
-        regions = await self.clone_regions(account)
+        regions = await self.region_groups(account)
         sources = []
         async for row in self.instance_rows(account):
             region = next((r for r in regions if row.get("region_sign") in r["region_sign"]), None)
             sources.append({"uuid": row["uuid"], "name": row.get("name") or row["uuid"],
                             "region": row.get("region_sign"), "region_name": (region or {}).get("region_name", ""),
+                            "region_signs": (region or {}).get("region_sign", []),
                             "status": row.get("status"), "reason": clone_reason(row, region),
                             "data_disk_bytes": (row.get("usage_info") or {}).get("data_disk_total_size"),
                             "expand_data_disk_bytes": row.get("expand_data_disk_size", 0)})
@@ -217,7 +218,7 @@ class Market:
                 break
         if source is None:
             raise Pause("源实例已释放或当前账号无法访问。")
-        regions = await self.clone_regions(account)
+        regions = await self.region_groups(account)
         region = next((r for r in regions if source.get("region_sign") in r["region_sign"]), None)
         reason = clone_reason(source, region)
         if reason:
@@ -248,6 +249,10 @@ class Market:
     async def models(self):
         reply = await self.call("machine/gpu_type")
         return reply["account"], {g["gpu_name"]: g for g in reply["data"]}
+
+    async def region_models(self, regions, account):
+        reply = await self.call("machine/region/gpu_type", {"region_sign_list": regions}, account)
+        return {name for entry in reply["data"] or [] for name in entry}
 
     async def images(self, gpu, account):
         filters = {"cpu_arch": [gpu["cpu_arch"]], "chip_corp": [gpu["chip_corp"]]}
@@ -294,18 +299,17 @@ class Market:
                     images[name] = image
         if not images:
             raise Pause("所选镜像对全部候选型号均不可用，请重新选择。")
-        query = {"charge_type": "payg", "region_sign": "", "region_sign_list": [],
+        regions = source["regions"] if source else settings.get("regions")
+        query = {"charge_type": "payg", "region_sign": "", "region_sign_list": regions or [],
                  "gpu_type_name": list(images), "machine_tag_name": [],
                  "gpu_idle_num": settings["count"], "mount_net_disk": False,
                  "cpu_arch": [], "chip_corp": [], "default_order": True,
                  "page_index": 1, "page_size": 90}
-        if source:
-            query["region_sign_list"] = source["regions"]
         while True:
             data = (await self.call("user/machine/list", query, account))["data"]
             for host in data["list"] or []:
                 name = host["gpu_name"]
-                if source and host.get("region_sign") not in source["regions"]:
+                if regions and host.get("region_sign") not in regions:
                     continue
                 if name not in images or not eligible(
                         host, settings["count"], images[name], models[name].get("gpu_series_type"), min_expand):
@@ -329,7 +333,8 @@ class Market:
                 if settings["limit"] is not None and hourly > Decimal(settings["limit"]):
                     continue
                 return {"gpu": name, "machine": host["machine_id"], "price": str(hourly),
-                        "region": host.get("region_name") or (source or {}).get("region_name", ""),
+                        "region": host.get("region_name") or (source or {}).get("region_name")
+                        or host.get("region_sign", ""),
                         "expand_gb": expand // GIB, "disk_daily_price": str(daily),
                         "price_info": price, "source": source}
             if not data["list"] or query["page_index"] * 90 >= data["result_total"]:

@@ -3,9 +3,9 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from app import Settings, instances, preview, start, app
+from app import Settings, instances, options, preview, start, app
 from engine import Engine
 from market import GIB, ORDER_REJECTIONS, Market, Pause, SoldOut, SubmissionRejected
 from pydantic import ValidationError
@@ -36,6 +36,7 @@ class CloneMarket(SimulatedMarket):
         self.snapshot_error = False
         self.hosts = [{**host("target"), "region_sign": "region-B", "max_instance_disk_size": 100 * GIB}]
         self.queries = []
+        self.catalog_queries = []
         self.quotes = []
         self.disk_quote = True
         self.change_after_quote = False
@@ -46,6 +47,14 @@ class CloneMarket(SimulatedMarket):
             assert account == "test-user"
         if endpoint == "common":
             data = {"region_list": self.regions}
+        elif endpoint == "machine/region/gpu_type":
+            signs = body["region_sign_list"]
+            self.catalog_queries.append(signs)
+            data = []
+            if "region-B" in signs:
+                data.append({"RTX 4090": {"idle_gpu_num": 0}})
+            if "region-C" in signs:
+                data.append({"RTX 5090": {"idle_gpu_num": 10}})
         elif endpoint == "instance":
             rows = self.sources + self.orders
             begin = (body["page_index"] - 1) * body["page_size"]
@@ -160,6 +169,7 @@ class CloneTest(unittest.IsolatedAsyncioTestCase):
         result = await self.market.clone_sources()
         self.assertEqual(result["account"], "test-user")
         self.assertEqual(result["sources"][0]["data_disk_bytes"], 150 * GIB)
+        self.assertEqual(result["sources"][0]["region_signs"], ["region-A", "region-B"])
         self.assertFalse(result["sources"][0]["reason"])
         self.assertTrue(all(s["reason"] for s in result["sources"][1:]))
         self.assertNotIn("ssh_pwd", str(result))
@@ -190,7 +200,7 @@ class CloneTest(unittest.IsolatedAsyncioTestCase):
     async def test_raw_common_regions_group_by_data_center_and_match_exact_signs(self):
         self.market.regions.append({"region_sign": "region-A-extra", "region_name": "Other region",
                                     "data_center": "otherDC", "setting": {"clone_instance": False}})
-        groups = await self.market.clone_regions("test-user")
+        groups = await self.market.region_groups("test-user")
         self.assertEqual(groups[0]["region_sign"], ["region-A", "region-B"])
         self.assertTrue(groups[0]["clone_instance"])
         self.assertFalse(groups[1]["clone_instance"])
@@ -201,9 +211,33 @@ class CloneTest(unittest.IsolatedAsyncioTestCase):
     async def test_already_grouped_regions_remain_supported(self):
         self.market.regions = [{"region_sign": ["region-A", "region-B"], "region_name": "Same region",
                                 "clone_instance": True}]
-        self.assertEqual((await self.market.clone_regions("test-user"))[0]["region_sign"],
+        self.assertEqual((await self.market.region_groups("test-user"))[0]["region_sign"],
                          ["region-A", "region-B"])
         self.assertFalse((await self.market.clone_sources())["sources"][0]["reason"])
+
+    async def test_options_use_regional_catalog_including_models_with_zero_idle_gpus(self):
+        with patch.object(app.state, "market", self.market, create=True):
+            full = await options(gpu=None, region=None)
+            same_region = await options(gpu=None, region=["region-A", "region-B"])
+            multiple = await options(gpu=None, region=["region-A", "region-B", "region-C"])
+            empty = await options(gpu=None, region=["region-D"])
+            with self.assertRaises(Pause):
+                await options(gpu=["RTX 5090"], region=["region-A", "region-B"])
+        self.assertEqual(full["regions"], [{"name": "Same region", "signs": ["region-A", "region-B"]}])
+        self.assertEqual(full["gpus"], ["RTX 4090", "RTX 5090"])
+        self.assertEqual(same_region["gpus"], ["RTX 4090"])
+        self.assertEqual(multiple["gpus"], full["gpus"])
+        self.assertEqual(empty["gpus"], [])
+        self.assertEqual(self.market.catalog_queries[0], ["region-A", "region-B"])
+
+    async def test_create_region_is_enforced_even_when_market_returns_other_hosts(self):
+        self.market.hosts.insert(0, {**self.market.hosts[0], "machine_id": "wrong-region",
+                                    "region_sign": "region-C"})
+        restricted = Settings(**{**CONFIG, "regions": ["region-A", "region-B"]}).values()
+        self.assertEqual((await self.market.candidate(restricted))["machine"], "target")
+        self.assertEqual(self.market.queries[-1]["region_sign_list"], ["region-A", "region-B"])
+        self.assertEqual((await self.market.candidate(CONFIG))["machine"], "wrong-region")
+        self.assertEqual(self.market.queries[-1]["region_sign_list"], [])
 
     async def test_revalidation_failure_pauses_without_order_review(self):
         self.market.change_after_quote = True

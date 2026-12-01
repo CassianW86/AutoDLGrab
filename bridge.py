@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from market import Pause
 
 ORIGIN = "chrome-extension://lhkogmmebfmebikjjojbacjahiilojcf"
-READ_ONLY = {"machine/gpu_type", "image/all", "image/private/get",
+READ_ONLY = {"machine/gpu_type", "machine/region/gpu_type", "image/all", "image/private/get",
              "user/machine/list", "order/price/preview", "common", "instance", "instance/snapshot"}
 router = APIRouter(prefix="/bridge")
 

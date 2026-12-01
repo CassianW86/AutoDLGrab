@@ -1,5 +1,5 @@
 "use strict";
-const allowed = new Set(["machine/gpu_type","image/all","image/private/get","user/machine/list","order/price/preview",
+const allowed = new Set(["machine/gpu_type","machine/region/gpu_type","image/all","image/private/get","user/machine/list","order/price/preview",
   "common","instance","instance/snapshot"]);
 const message = document.getElementById("message");
 const tabId = Number(location.hash.slice(1));
